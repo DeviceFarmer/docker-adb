@@ -35,6 +35,25 @@ jobs:
       - name: Build
         run: docker build . -t devicefarmer/adb:latest
 
+      - name: Smoke test
+        run: |
+          set -eux
+          # Default: the entrypoint execs the server, so no shell stays around.
+          docker run -d --name adbd devicefarmer/adb:latest
+          sleep 3
+          docker exec adbd adb devices
+          # PID 1 is tini, whose arguments name the script; nothing else may.
+          ! docker exec adbd sh -c 'grep -l "[d]ocker-entrypoint" /proc/[0-9]*/cmdline | grep -v "^/proc/1/"'
+          docker rm -f adbd
+          # Client commands pass through unchanged.
+          docker run --rm devicefarmer/adb:latest adb version
+          # ADB_CONNECT starts the reconnect loop next to the server.
+          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest
+          sleep 5
+          docker logs adbd 2>&1 | grep "failed to resolve host: 'nonexistent.invalid'"
+          docker exec adbd adb devices
+          docker rm -f adbd
+
       - name: Push
         if: github.event_name == 'push'
         run: docker push devicefarmer/adb:latest
