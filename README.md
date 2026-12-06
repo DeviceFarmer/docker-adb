@@ -195,7 +195,7 @@ Where `x.x.x.x` is the server host machine.
 
 ## Connecting to network devices on startup
 
-Set `ADB_CONNECT` to keep devices reachable over TCP/IP connected. It takes a list of `host[:port]` entries separated by spaces or commas. After the ADB server starts, the container runs `adb connect` for each entry, then repeats it every `ADB_CONNECT_INTERVAL` seconds (default `30`) to reconnect devices that dropped off. Only new connections and failures are logged.
+Set `ADB_CONNECT` to keep devices reachable over TCP/IP connected. It takes a list of `host[:port]` entries separated by spaces or commas. After the ADB server starts, the container runs `adb connect` for each entry, then repeats it every `ADB_CONNECT_INTERVAL` seconds (default `30`) to reconnect devices that dropped off. A listed device that adb shows as `offline` is disconnected first, so a stale connection does not block the reconnect. Only new connections and failures are logged.
 
 ```
 docker run -d --privileged -v /dev/bus/usb:/dev/bus/usb --name adbd \
@@ -215,7 +215,7 @@ or with Docker Compose:
     restart: unless-stopped
 ```
 
-Without `ADB_CONNECT` the container runs the ADB server directly, as before. The variable only affects commands that start an ADB server (`adb ... server ...`). If you replace the image's entrypoint, the feature is not available.
+Without `ADB_CONNECT` the container runs the ADB server directly, as before. The variable only affects commands that start an ADB server (`adb ... server ...`). The server port is taken from `-P`, `-L tcp:...` or `ANDROID_ADB_SERVER_PORT`, as adb does. If you replace the image's entrypoint, the feature is not available.
 
 ## Systemd units
 
