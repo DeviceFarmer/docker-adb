@@ -26,7 +26,22 @@ if [ -z "$is_server" ]; then
     exec "$@"
 fi
 
+# Leave an invalid port to adb to report, without the loop.
+port=${port#"${port%%[!0]*}"} # drop leading zeros, which printf reads as octal
+case "$port" in
+    ''|*[!0-9]*) exec "$@" ;;
+esac
+if [ "${#port}" -gt 5 ] || [ "$port" -gt 65535 ]; then
+    exec "$@"
+fi
+
 interval=${ADB_CONNECT_INTERVAL:-30}
+case "$interval" in
+    ''|*[!0-9]*|0|00*)
+        echo "ADB_CONNECT_INTERVAL must be a positive number of seconds, using 30" >&2
+        interval=30
+        ;;
+esac
 hexport=$(printf '%04X' "$port")
 
 # Any adb client command starts its own server when none is running, which
@@ -37,6 +52,7 @@ listening() {
 }
 
 (
+    set -f # host entries are not file name patterns
     while ! listening; do
         sleep 1
     done

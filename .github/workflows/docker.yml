@@ -48,10 +48,25 @@ jobs:
           # Client commands pass through unchanged.
           docker run --rm devicefarmer/adb:latest adb version
           # ADB_CONNECT starts the reconnect loop next to the server.
-          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest
+          # Commas, spaces and empty entries are all separators.
+          docker run -d --name adbd -e "ADB_CONNECT=a.invalid, ,b.invalid  *" -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest
+          sleep 5
+          docker logs adbd 2>&1 | grep "failed to resolve host: 'a.invalid'"
+          docker logs adbd 2>&1 | grep "failed to resolve host: 'b.invalid'"
+          docker exec adbd adb devices
+          docker rm -f adbd
+          # A custom server port is waited for and used.
+          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest adb -a -P 5038 server nodaemon
           sleep 5
           docker logs adbd 2>&1 | grep "failed to resolve host: 'nonexistent.invalid'"
-          docker exec adbd adb devices
+          docker exec adbd adb -P 5038 devices
+          ! docker exec adbd grep -q ":13AD " /proc/net/tcp /proc/net/tcp6
+          docker rm -f adbd
+          # An invalid interval falls back to the default instead of stopping the loop.
+          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid -e ADB_CONNECT_INTERVAL=abc devicefarmer/adb:latest
+          sleep 5
+          docker logs adbd 2>&1 | grep "using 30"
+          docker exec adbd sh -c 'grep -l "[d]ocker-entrypoint" /proc/[0-9]*/cmdline | grep -v "^/proc/1/"'
           docker rm -f adbd
 
       - name: Push
