@@ -9,6 +9,7 @@ RUN mkdir -m 0750 /root/.android
 COPY files/insecure_shared_adbkey /root/.android/adbkey
 COPY files/insecure_shared_adbkey.pub /root/.android/adbkey.pub
 COPY files/update-platform-tools.sh /usr/local/bin/update-platform-tools.sh
+COPY files/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN set -xeo pipefail && \
     apt-get update && \
@@ -22,8 +23,9 @@ EXPOSE 5037
 # Set up PATH
 ENV PATH=$PATH:/opt/platform-tools
 
-# Hook up tini as the default init system for proper signal handling
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# Hook up tini as the default init system for proper signal handling.
+# docker-entrypoint.sh only execs the command unless ADB_CONNECT is set.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start the server by default
 CMD ["adb", "-a", "-P", "5037", "server", "nodaemon"]

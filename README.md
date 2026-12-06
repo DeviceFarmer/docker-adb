@@ -6,6 +6,7 @@ This repository contains a [Dockerfile](https://www.docker.io/) for the [Android
 
 The platform tools version is pinned in the `Dockerfile`. A scheduled workflow checks daily for a new stable release and opens a pull request to bump it.
 
+* _2026-12-06_ Added `ADB_CONNECT` to connect to network devices on startup and reconnect them when they drop off
 * _2026-11-20_ Platform tools updated to `37.0.3`
 * _2026-09-22_ Switched base image from Alpine + glibc compatibility shim to `debian:trixie-slim`, since Android platform tools are glibc binaries and don't actually need Alpine
 * _2026-09-16_ Platform tools updated to `37.0.1`
@@ -191,6 +192,30 @@ Where `x.x.x.x` is the server host machine.
 * Need to be aware of IP addresses
 * Higher latency
 * You'll need to make other ports (e.g. from `adb forward`) accessible yourself
+
+## Connecting to network devices on startup
+
+Set `ADB_CONNECT` to keep devices reachable over TCP/IP connected. It takes a list of `host[:port]` entries separated by spaces or commas. After the ADB server starts, the container runs `adb connect` for each entry, then repeats it every `ADB_CONNECT_INTERVAL` seconds (default `30`) to reconnect devices that dropped off. A listed device that adb shows as `offline` is disconnected first, so a stale connection does not block the reconnect. Only new connections and failures are logged.
+
+```
+docker run -d --privileged -v /dev/bus/usb:/dev/bus/usb --name adbd \
+  -e ADB_CONNECT="192.168.1.123:5555,192.168.1.124:5555" devicefarmer/adb
+```
+
+or with Docker Compose:
+
+```yaml
+  adb:
+    image: devicefarmer/adb
+    privileged: true
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    environment:
+      ADB_CONNECT: 192.168.1.123:5555
+    restart: unless-stopped
+```
+
+Without `ADB_CONNECT` the container runs the ADB server directly, as before. The variable only affects commands that start an ADB server (`adb ... server ...`). The server port is taken from `-P`, `-L tcp:...` or `ANDROID_ADB_SERVER_PORT`, as adb does. If you replace the image's entrypoint, the feature is not available.
 
 ## Systemd units
 

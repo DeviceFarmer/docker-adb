@@ -35,6 +35,71 @@ jobs:
       - name: Build
         run: docker build . -t devicefarmer/adb:latest
 
+      - name: Smoke test
+        run: |
+          set -eux
+          # retry <seconds> <command...>: run the command until it succeeds.
+          retry() {
+            deadline=$((SECONDS + $1)); shift
+            until "$@"; do
+              [ "$SECONDS" -lt "$deadline" ] || return 1
+              sleep 1
+            done
+          }
+          logs() { docker logs adbd 2>&1 | grep -F "$1"; }
+          # Processes other than PID 1 (tini, whose arguments name the script).
+          loop_running() { docker exec adbd sh -c 'grep -l "[d]ocker-entrypoint" /proc/[0-9]*/cmdline | grep -v "^/proc/1/"'; }
+          listening_on() { docker exec adbd sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -q ':$1 [0-9A-F]*:0000 0A '"; }
+
+          # Default: the entrypoint execs the server, so no shell stays around.
+          docker run -d --name adbd devicefarmer/adb:latest
+          retry 30 listening_on 13AD
+          docker exec adbd adb devices
+          if loop_running; then exit 1; fi
+          docker rm -f adbd
+          # Client commands pass through unchanged.
+          docker run --rm devicefarmer/adb:latest adb version
+          # ADB_CONNECT starts the reconnect loop next to the server. Commas,
+          # spaces and empty entries are all separators, and * stays literal.
+          docker run -d --name adbd -e "ADB_CONNECT=a.invalid, ,b.invalid  *" -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest
+          retry 30 logs "failed to resolve host: 'a.invalid'"
+          retry 30 logs "failed to resolve host: 'b.invalid'"
+          retry 30 logs "'*:5555'"
+          docker exec adbd adb devices
+          docker rm -f adbd
+          # A device stuck offline is disconnected and connected again: this
+          # peer accepts the TCP connection but never answers the handshake.
+          docker network create adbnet
+          docker run -d --name peer --network adbnet busybox nc -lk -p 5555 -e sleep 600
+          docker run -d --name adbd --network adbnet -e ADB_CONNECT=peer -e ADB_CONNECT_INTERVAL=1 devicefarmer/adb:latest
+          retry 30 docker exec adbd sh -c 'adb devices | grep -qxF "peer:5555	offline"'
+          reconnected() { [ "$(docker logs adbd 2>&1 | grep -c "failed to connect to peer:5555")" -ge 2 ]; }
+          retry 30 reconnected
+          docker rm -f adbd peer
+          docker network rm adbnet
+          # Custom server ports are waited for and used, from -P, -L and
+          # ANDROID_ADB_SERVER_PORT. 5038 = 13AE, 5037 = 13AD.
+          for setup in "-e ADB_CONNECT=nonexistent.invalid devicefarmer/adb:latest adb -a -P 5038 server nodaemon" \
+                       "-e ADB_CONNECT=nonexistent.invalid devicefarmer/adb:latest adb -L tcp:5038 server nodaemon" \
+                       "-e ADB_CONNECT=nonexistent.invalid -e ANDROID_ADB_SERVER_PORT=5038 devicefarmer/adb:latest adb -a server nodaemon"; do
+            docker run -d --name adbd -e ADB_CONNECT_INTERVAL=1 $setup
+            retry 30 logs "failed to resolve host: 'nonexistent.invalid'"
+            listening_on 13AE
+            if listening_on 13AD; then exit 1; fi
+            docker rm -f adbd
+          done
+          # A client command whose argument is "server" does not start the loop.
+          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid --entrypoint sh devicefarmer/adb:latest -c 'sleep 600'
+          docker exec adbd /usr/local/bin/docker-entrypoint.sh adb -s server version
+          if loop_running; then exit 1; fi
+          docker rm -f adbd
+          # An invalid interval falls back to the default instead of stopping the loop.
+          docker run -d --name adbd -e ADB_CONNECT=nonexistent.invalid -e ADB_CONNECT_INTERVAL=abc devicefarmer/adb:latest
+          retry 30 logs "using 30"
+          retry 30 logs "failed to resolve host: 'nonexistent.invalid'"
+          loop_running
+          docker rm -f adbd
+
       - name: Push
         if: github.event_name == 'push'
         run: docker push devicefarmer/adb:latest
