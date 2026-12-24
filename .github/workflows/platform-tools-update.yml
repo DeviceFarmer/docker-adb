@@ -31,7 +31,12 @@ jobs:
           )
           revision = package.find('revision')
           version = '.'.join(revision.findtext(part, '0') for part in ('major', 'minor', 'micro'))
-          archive = next(a for a in package.iter('archive') if a.findtext('host-os') == 'linux')
+          # Without a host-arch the archive is the only one for Linux, and x86-64
+          linux = {a.findtext('host-arch', 'x64'): a for a in package.iter('archive') if a.findtext('host-os') == 'linux'}
+          if 'aarch64' in linux:
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+                  f.write(f'arm64={version}\n')
+          archive = linux['x64']
           sha1 = archive.findtext('complete/checksum')
           if archive.findtext('complete/url') != f'platform-tools_r{version}-linux.zip':
               raise SystemExit(f'Unexpected archive name: {archive.findtext("complete/url")}')
@@ -73,3 +78,11 @@ jobs:
 
             [Release notes](https://developer.android.com/tools/releases/platform-tools)
           delete-branch: true
+
+      # Fails every day until the image has an arm64 build and this step is gone.
+      # Comes last, so that new versions still get their pull request, and runs even if that failed.
+      - name: Report a Linux arm64 build
+        if: ${{ !cancelled() && steps.bump.outputs.arm64 }}
+        run: |
+          echo "::error::Google now publishes platform tools ${{ steps.bump.outputs.arm64 }} for Linux arm64, so the image can be built for arm64 too"
+          exit 1
